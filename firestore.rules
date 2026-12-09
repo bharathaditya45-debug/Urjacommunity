@@ -1,0 +1,335 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'bharathaditya45@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'communityName', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('communityName' in data) || (data.communityName is string && data.communityName.size() <= 120))
+        && data.role in ['member', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'city', 'state', 'householdSize', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && (!('householdSize' in data) || (data.householdSize is int && data.householdSize >= 1 && data.householdSize <= 50))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSolarEstimate(data) {
+      return data.keys().hasAll([
+          'userId', 'label', 'stateCode', 'roofAreaSqFt', 'monthlyBillInr',
+          'estimatedSystemKw', 'estimatedAnnualKwh', 'assumptionVersion', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'label', 'stateCode', 'roofAreaSqFt', 'monthlyBillInr',
+          'estimatedSystemKw', 'estimatedAnnualKwh', 'assumptionVersion', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.label is string && data.label.size() >= 2 && data.label.size() <= 100
+        && data.stateCode is string && data.stateCode.size() >= 2 && data.stateCode.size() <= 16
+        && data.roofAreaSqFt is number && data.roofAreaSqFt > 0 && data.roofAreaSqFt <= 500000
+        && data.monthlyBillInr is number && data.monthlyBillInr >= 0 && data.monthlyBillInr <= 10000000
+        && data.estimatedSystemKw is number && data.estimatedSystemKw > 0 && data.estimatedSystemKw <= 5000
+        && data.estimatedAnnualKwh is number && data.estimatedAnnualKwh > 0 && data.estimatedAnnualKwh <= 10000000
+        && data.assumptionVersion is string && data.assumptionVersion.size() >= 1 && data.assumptionVersion.size() <= 32
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEnergyLog(data) {
+      return data.keys().hasAll(['userId', 'billingMonth', 'unitsKwh', 'billInr', 'isSample', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'billingMonth', 'unitsKwh', 'billInr', 'isSample', 'notes', 'createdAt'])
+        && isValidId(data.userId)
+        && data.billingMonth is string && data.billingMonth.size() == 7 && data.billingMonth.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && data.unitsKwh is number && data.unitsKwh >= 0 && data.unitsKwh <= 1000000
+        && data.billInr is number && data.billInr >= 0 && data.billInr <= 10000000
+        && data.isSample is bool
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityInitiative(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'location', 'eventDate', 'status',
+          'description', 'organizerUid', 'participantCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'location', 'eventDate', 'status',
+          'description', 'organizerUid', 'participantCount', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 120
+        && data.category in ['Solar Drive', 'Campus Workshop', 'Energy Audit', 'Green Pledge']
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && data.eventDate is string && data.eventDate.size() >= 4 && data.eventDate.size() <= 32
+        && data.status in ['upcoming', 'active', 'completed']
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && isValidId(data.organizerUid)
+        && data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInitiativeParticipant(data, initiativeId, userId) {
+      return data.keys().hasAll(['userId', 'initiativeId', 'displayName', 'joinedAt'])
+        && data.keys().hasOnly(['userId', 'initiativeId', 'displayName', 'joinedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.initiativeId)
+        && data.userId == userId
+        && data.initiativeId == initiativeId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidAwarenessArticle(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'readMinutes', 'summary', 'authorUid', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'readMinutes', 'summary', 'authorUid', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 140
+        && data.category in ['Solar PV', 'Net Metering', 'Microgrids', 'Efficiency']
+        && data.readMinutes is int && data.readMinutes >= 1 && data.readMinutes <= 120
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 600
+        && isValidId(data.authorUid)
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Health-check document used only to verify Firestore online connectivity
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().role == 'member'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'communityName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/profile {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && (isOwner(userId) || isAdmin())
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'city', 'state', 'householdSize', 'updatedAt']);
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+    }
+
+    match /solarEstimates/{estimateId} {
+      allow get: if isValidId(estimateId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(estimateId)
+        && isValidSolarEstimate(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(estimateId)
+        && isValidSolarEstimate(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'stateCode', 'roofAreaSqFt', 'monthlyBillInr', 'estimatedSystemKw', 'estimatedAnnualKwh', 'assumptionVersion']);
+
+      allow delete: if isValidId(estimateId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /energyLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidEnergyLog(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidEnergyLog(incoming())
+        && (existing().userId == request.auth.uid || isAdmin())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['billingMonth', 'unitsKwh', 'billInr', 'isSample', 'notes']);
+
+      allow delete: if isValidId(logId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    match /initiatives/{initiativeId} {
+      allow get: if isValidId(initiativeId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(initiativeId)
+        && isValidCommunityInitiative(incoming())
+        && incoming().organizerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(initiativeId)
+        && isValidCommunityInitiative(incoming())
+        && incoming().organizerUid == existing().organizerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'location', 'eventDate', 'status', 'description', 'participantCount', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(initiativeId);
+
+      match /participants/{userId} {
+        allow get: if isValidId(initiativeId) && isValidId(userId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(initiativeId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidInitiativeParticipant(incoming(), initiativeId, userId)
+          && incoming().joinedAt == request.time
+          && exists(/databases/$(database)/documents/initiatives/$(initiativeId));
+
+        allow delete: if isValidId(initiativeId) && isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    match /awarenessArticles/{articleId} {
+      allow get: if isValidId(articleId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(articleId)
+        && isValidAwarenessArticle(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(articleId)
+        && isValidAwarenessArticle(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'readMinutes', 'summary', 'published', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().grantedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().grantedAt == existing().grantedAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

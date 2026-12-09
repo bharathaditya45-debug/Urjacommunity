@@ -1,0 +1,6 @@
+{
+  "name": "GREENPULSE",
+  "description": "Community Renewable Energy Awareness and Management Portal for Indian communities and engineering campus outreach.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
